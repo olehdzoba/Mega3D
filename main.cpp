@@ -7,9 +7,37 @@
 #include <sstream>
 #include <vector>
 #include <array>
+#include <algorithm>
 
 struct Vec4 {
     float x, y, z, w;
+
+    Vec4 operator+(const Vec4& other) const {
+        return Vec4{
+            x + other.x,
+            y + other.y,
+            z + other.z,
+            w
+        };
+    }
+
+    Vec4 operator-(const Vec4& other) const {
+        return Vec4{
+            x - other.x,
+            y - other.y,
+            z - other.z,
+            w
+        };
+    }
+
+    Vec4 operator/(float f) const {
+        return Vec4{
+            x / f,
+            y / f,
+            z / f,
+            w
+        };
+    }
 
     float& operator[](int i) {
         return (&x)[i];
@@ -17,6 +45,24 @@ struct Vec4 {
 
     const float& operator[](int i) const {
         return (&x)[i];
+    }
+
+    Vec4 normalize() const {
+        float length = std::sqrt(x * x + y * y + z * z);
+
+        if (length == 0.0f)
+            return *this;
+
+        return {
+            x / length,
+            y / length,
+            z / length,
+            w
+        };
+    }
+
+    float dot(const Vec4& other) const {
+        return x * other.x + y * other.y + z * other.z; 
     }
 
     std::string toString() const
@@ -81,6 +127,50 @@ struct Matrix4x4 {
                 oss << "\n";
         }
 
+        return oss.str();
+    }
+};
+
+struct k_RGB {
+    float R;
+    float G;
+    float B;
+
+    k_RGB operator*(const k_RGB& other) const {
+        return k_RGB {
+            R * other.R,
+            G * other.G,
+            B * other.B
+        };
+    }
+    k_RGB operator*(float other) const {
+        return k_RGB{
+            R * other,
+            G * other,
+            B * other
+        };
+    }
+    k_RGB operator+(const k_RGB& other) const {
+        return k_RGB{
+            R + other.R,
+            G + other.G,
+            B + other.B
+        };
+    }
+
+    k_RGB cap() const {
+        return k_RGB{
+            R > 1 ? 1 : R,
+            G > 1 ? 1 : G,
+            B > 1 ? 1 : B,
+        };
+    }
+
+    std::string toString() const
+    {
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(3);
+        oss << "(" << R << ", " << G << ", " << B << ")";
         return oss.str();
     }
 };
@@ -216,13 +306,9 @@ Matrix4x4 createViewportTransformMatrix(int winWidth, int winHeight) {
     return M; 
 }
 
-struct k_RGB {
-    int R; 
-    int G;
-    int B; 
-};
 
-k_RGB rgb2coeffs(int r, int g, int b) {
+
+k_RGB rgb2coeffs(float r, float g, float b) {
     if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) {
         throw std::invalid_argument("invalid collor in rgb");
     }
@@ -249,15 +335,9 @@ Vec4 calculateCrossProduct(Vec4 a, Vec4 b) {
 constexpr int WIDTH = 800;
 constexpr int HEIGHT = 600;
 
-const k_RGB ambientColor = rgb2coeffs(0, 0, 0);
-const k_RGB cubeColor = rgb2coeffs(181, 115, 9);
-const k_RGB ligthColor = rgb2coeffs(255, 255, 255);
-
-// Three vertices in window coordinates
-//Vec4 A_final = { 301.2f, 214.2f, 0.7935f, 1.0f };
-//Vec4 B_final = { 477.0f, 233.0f, 0.8640f, 1.0f };
-//Vec4 C_final = { 400.0f, 375.0f, 0.8335f, 1.0f };
-
+// TODO: add view transform to allow moving camera
+// TODO: add z-buffer
+    
 // Convert window coordinates back to NDC
 void drawVertex(const Vec4& p)
 {
@@ -292,8 +372,9 @@ int main()
 
     // Set viewport
     glViewport(0, 0, WIDTH, HEIGHT);
+    
+    // ---
 
-    // 1. Geometry: Define object in local coordinates
     std::vector<Vec4> vertices = {
         Vec4 { 1, 1, 1, 1 },
         Vec4 { -1, 1, 1, 1 },
@@ -320,100 +401,88 @@ int main()
         5, 4, 6
     };
 
-    // 2.1. Model transform: Create model transform matrix
+    if (indices.size() % 3 != 0) {
+        throw std::invalid_argument("indices buffer must be divisible by 3");
+    }
+
+
+    const k_RGB ambientColor = rgb2coeffs(0, 0, 0);
+    const k_RGB cubeColor = rgb2coeffs(181, 115, 9);
+    const k_RGB ligthIntensity = rgb2coeffs(255, 255, 255);
+
+    std::cout << cubeColor.toString() << "\n"; 
+
+    Vec4 lightSource = { 0, 0, 0, 1 }; 
+
     auto T = createTranslationMatrix(Vec4{ 0, 0, -4, 1 });
     auto R = createRotationYMatrix(std::numbers::pi / 6); 
     auto M_model = T * R;
-
-    // 4.1.  Projection transform: Create projection matrix
     auto M_proj = createProjectionMatrix(std::numbers::pi / 2, 1, 1, 10);
     
-    // 7.1. Viewport transformation: Create viewport transformation matrix
-    auto M_viewport = createViewportTransformMatrix(WIDTH, HEIGHT);
-
     // ---
 
-    std::vector<Vec4> vertices_clip = {}; 
+    std::vector<Vec4> vertices_world = {}; 
 
     for (auto V_h : vertices) {
-        std::cout << "Input: " << V_h.toString() << "\n";
-
-        // 2.2. Model transform: Transform object into world coordinates
         auto V_world = M_model * V_h;
-
-        std::cout << "After applying M_model: " << V_world.toString() << "\n";
-
-        // -. Compute light! Won't work in current pipeline!
-        //Vec4 vec_N = calculateCrossProduct()
-
-        // 3. View transform: Transform object into camera's perspective 
-        // Q: (camera's perspective? what does the next step do then? does this step just reorients the world so that the camera is at the origin?) 
-        // TODO: add proper view transform
-        auto V_eye = V_world;
-
-        // 4.2.  Projection transform: Project the world into a cubic frustum space 
-        auto V_clip = M_proj * V_eye;
-
-        std::cout << "After applying M_proj: " << V_clip.toString() << "\n";
-
-        vertices_clip.push_back(V_clip); 
+        vertices_world.push_back(V_world); 
     }
 
-    // 5. Clipping: Keep only objects within frustum, add vertices when needed
+    // -. Compute lighting!
+    std::vector<k_RGB> lightingInfo = {}; 
+
+    for (int i = 0; i < indices.size(); i += 3) {
+        auto A = vertices_world[indices[i]];
+        auto B = vertices_world[indices[i + 1]];
+        auto C = vertices_world[indices[i + 2]];
+        auto centroid = (A + B + C) / 3; 
+
+        auto vec_N = calculateCrossProduct(B - A, C - A).normalize(); 
+        auto vec_L = (lightSource - centroid).normalize(); 
+
+        float f = std::max(0.0f, vec_N.dot(vec_L)); 
+
+        k_RGB color = ambientColor + cubeColor * ligthIntensity * f;
+        color = color.cap(); 
+
+        lightingInfo.push_back(color); 
+    }
+
+    std::vector<Vec4> vertices_clip = {};
+
+    for (auto V_world : vertices_world) {
+        auto V_clip = M_proj * V_world;
+        vertices_clip.push_back(V_clip);
+    }
+
+    // TODO: clipping just assumes that the object is inside frustum and panics otherwise
     vertices_clip = applyClipping(vertices_clip);
-
-    std::cout << "\nSuccessfully applied clipping.\n\n";
-
-    // 6. Perspective division: Normalize the coordinates to NDC (ie. farther objects appear smaller < really?)
-    // Q: ^^^
     std::vector<Vec4> vertices_ndc = applyPerspectiveDivision(vertices_clip);
 
-    std::vector<Vec4> vertices_win = {};
+    // --- 
 
-    for (auto V_ndc : vertices_ndc) {
-        std::cout << "After applying perspective division (NDC): " << V_ndc.toString() << "\n";
-
-        // 7.2. Viewport transformation: Project 3D onto 2D image plane scaled to window size (< is it really scaled? i guess so)
-        // Q: ^^^
-        auto V_win = M_viewport * V_ndc;
-
-        std::cout << "After applying M_viewport: " << V_win.toString() << "\n";
-        
-        vertices_win.push_back(V_win); 
-    }
-
-    // 8. Rasterize: Pass viewport points to GPU to render
-    // Here technically OpenGL wants NDC coords and performs step 7. internally
-    // To accomodate for this "drawVertex" performs the inverse of step 7. to drop it 
-
-    // TODO: add lighting
-    // TODO: add z-buffer 
+    std::cout << "Colors:" << lightingInfo.size() << "\n";
 
     while (!glfwWindowShouldClose(window))
     {
         glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        if (indices.size() % 3 != 0) {
-            throw std::invalid_argument("indices buffer must be divisible by 3");
-        }
-
         for (int i = 0; i < indices.size(); i += 3) {
-            auto A_idx = indices[i];
-            auto B_idx = indices[i + 1];
-            auto C_idx = indices[i + 2];
+            int colorIdx = i / 3; 
             
-            auto A_win = vertices_win[A_idx];
-            auto B_win = vertices_win[B_idx];
-            auto C_win = vertices_win[C_idx];
+            auto C = lightingInfo[colorIdx]; 
+
+            auto A_ndc = vertices_ndc[indices[i]];
+            auto B_ndc= vertices_ndc[indices[i + 1]];
+            auto C_ndc = vertices_ndc[indices[i + 2]];
 
             // Draw triangle
-            glColor3f(0.2f, 0.8f, 0.3f);
-
+            glColor3f(C.R, C.G, C.B);
             glBegin(GL_TRIANGLES);
-            drawVertex(A_win);
-            drawVertex(B_win);
-            drawVertex(C_win);
+            glVertex3f(A_ndc.x, A_ndc.y, A_ndc.z);
+            glVertex3f(B_ndc.x, B_ndc.y, B_ndc.z);
+            glVertex3f(C_ndc.x, C_ndc.y, C_ndc.z);
             glEnd();
         }
 
